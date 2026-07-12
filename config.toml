@@ -19,6 +19,11 @@ min_occurrences = 5
 enum_max_values = 4
 enum_ratio_max = 0.3
 
+[live]
+# Garde-fou budget : nombre maximal d'appels API Anthropic (agents A et B
+# confondus), compté sur les lignes de store/logs/live_raw.jsonl
+max_live_calls = 150
+
 [promotion]
 # Nombre minimal d'échanges historiques validés pour promouvoir un schéma
 min_validations = 10

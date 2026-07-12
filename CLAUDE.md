@@ -22,7 +22,10 @@ distilld/
 ├── runtime/validator.py # shadow_match (jamais bloquant) + compute_metrics
 ├── store/schemas.json   # schémas candidats/promus (écriture atomique)
 ├── store/logs/          # échanges JSONL (gitignore)
-└── tests/               # 4 cas : nominal, sous le seuil, bruit, garde-fou enum
+├── experiment/          # expérience mock vs live : run_live.sh, mine_and_diff.py,
+│                        # logs de référence et schemas_live.json (versionnés)
+└── tests/               # 5 cas : nominal, sous le seuil, bruit, garde-fou enum,
+                         # classification des causes d'échec
 ```
 
 ## Workflow
@@ -57,6 +60,21 @@ venv/bin/python -m pytest tests/ -v
   par défaut) ; les seuils de promotion restent ceux de config.toml.
 - **schemas.json** : écriture atomique (.tmp + os.replace) via `cli._write_schemas`.
   Un statut posé par promote/demote (`manuel: true`) est figé pour les mine suivants.
+- **DISTILLD_LIVE=1** : `cli.py demo --live` pose cette variable dans
+  l'environnement du sous-processus agent B, qui rédige alors ses `result` via
+  Haiku. Lancer demo_b seul en mode live exige de la poser à la main.
+- **Budget live partagé A/B** : le compteur = nombre de lignes de
+  `store/logs/live_raw.jsonl` (plafond `max_live_calls` dans `[live]`).
+  Purger les logs remet le compteur à zéro. La seule normalisation des sorties
+  Haiku est `FENCE_RE` (retrait des fences markdown) : rien d'autre, jamais.
+- **report ne compte que les lignes à `payload`** : `live_raw.jsonl` (appels
+  API bruts) vit dans le même dossier que `exchanges.jsonl` mais n'est pas un
+  log de messages. Globber `*.jsonl` sans ce filtre gonfle `messages_total`
+  (bug corrigé en session 2026-07-13, ne pas le réintroduire).
+- **Cluster `_raw`** : une sortie LLM non parsable part en `{"_raw": ...}` ;
+  le miner la clusterise comme n'importe quel squelette et peut apprendre un
+  schéma d'erreur de transport (vu : `task.status.reponse` live). Exclure ces
+  lignes du corpus avant un mine de production.
 
 ## Contraintes
 

@@ -14,7 +14,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from runtime.validator import index_promoted, shadow_match
+from runtime.validator import index_promoted, shadow_match_detail
 
 # Racine du projet (parent de proxy/)
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +45,8 @@ def load_promoted_index() -> dict:
 def log_message(direction: str, source: str, cible: str, payload: dict,
                 latence_ms: float, schema_match: str | None = None,
                 echec_validation: str | None = None,
+                cause_echec: str | None = None,
+                champs_en_trop: list[str] | None = None,
                 method_correle: str | None = None) -> None:
     """Écrit une ligne JSONL par message observé (mode shadow : observation seule)."""
     line = {
@@ -57,6 +59,12 @@ def log_message(direction: str, source: str, cible: str, payload: dict,
         "echec_validation": echec_validation,
         "latence_ms": round(latence_ms, 2),
     }
+    # Cause de l'échec de validation (taxonomie), uniquement en cas d'échec
+    if cause_echec is not None:
+        line["cause_echec"] = cause_echec
+    # Clés hors properties du schéma matché : informatif, jamais bloquant
+    if champs_en_trop:
+        line["champs_en_trop"] = champs_en_trop
     # Uniquement sur les lignes de réponse : method de la requête corrélée
     if method_correle is not None:
         line["method_correle"] = method_correle
@@ -75,19 +83,27 @@ async def forward(payload: dict, source: str, cible: str, target_url: str) -> di
     # Validation shadow contre les schémas promus : compte et journalise
     # les échecs, ne bloque jamais le relais
     method = payload.get("method")
+    vide = {"schema_match": None, "echec_validation": None,
+            "cause_echec": None, "champs_en_trop": []}
     try:
         promoted = load_promoted_index()
-        req_match, req_echec = shadow_match(payload, promoted)
-        rep_match, rep_echec = shadow_match(reply, promoted, method_correle=method)
+        req = shadow_match_detail(payload, promoted)
+        rep = shadow_match_detail(reply, promoted, method_correle=method)
     except Exception:
-        req_match = req_echec = rep_match = rep_echec = None
+        req, rep = dict(vide), dict(vide)
 
     # Aller : message de l'agent source vers la cible
     log_message(f"{source}->{cible}", source, cible, payload, latence_ms,
-                schema_match=req_match, echec_validation=req_echec)
+                schema_match=req["schema_match"],
+                echec_validation=req["echec_validation"],
+                cause_echec=req["cause_echec"],
+                champs_en_trop=req["champs_en_trop"])
     # Retour : réponse de la cible vers la source, corrélée à sa requête
     log_message(f"{cible}->{source}", cible, source, reply, latence_ms,
-                schema_match=rep_match, echec_validation=rep_echec,
+                schema_match=rep["schema_match"],
+                echec_validation=rep["echec_validation"],
+                cause_echec=rep["cause_echec"],
+                champs_en_trop=rep["champs_en_trop"],
                 method_correle=method)
     return reply
 

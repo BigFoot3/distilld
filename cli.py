@@ -97,6 +97,16 @@ def demo(live: bool = typer.Option(False, "--live",
     if seed is None:
         seed = SEED
 
+    # Mode live : clé vérifiée avant de lancer quoi que ce soit (exit 1 sinon),
+    # et transmise à l'agent B via l'environnement du sous-processus
+    env = os.environ.copy()
+    if live:
+        if not env.get("ANTHROPIC_API_KEY"):
+            print("Erreur : mode --live demandé mais ANTHROPIC_API_KEY n'est pas "
+                  "définie. Arrêt.", file=sys.stderr)
+            raise typer.Exit(1)
+        env["DISTILLD_LIVE"] = "1"
+
     config = _load_config()
     proxy = config["proxy"]
     agent_b = urlparse(proxy["agent_b_url"])
@@ -109,7 +119,7 @@ def demo(live: bool = typer.Option(False, "--live",
             procs.append(subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", module,
                  "--host", host, "--port", str(port), "--log-level", "warning"],
-                cwd=ROOT))
+                cwd=ROOT, env=env))
             _wait_ready(f"http://{host}:{port}/")
         compteur = run_scenario(live=live, seed=seed)
         print_distribution(compteur)
@@ -205,6 +215,75 @@ def metrics() -> None:
     print("\nRépartition des matches par schéma :")
     for nom, n in sorted(m["matches_par_schema"].items()):
         print(f"  {nom:<28} {n}")
+
+
+CAUSES = ["hors_enum", "champ_manquant", "mauvais_type", "json_invalide", "autre"]
+
+
+def _report_stats(logs_dir: Path, promoted: dict) -> dict:
+    """Statistiques d'un jeu de logs : métriques shadow + compteurs live."""
+    from miner.cluster import load_entries
+    from runtime.validator import compute_metrics
+
+    # Seules les lignes du proxy portent un payload : les appels API bruts
+    # de live_raw.jsonl ne sont pas des messages observés
+    entries = [e for e in load_entries(logs_dir) if "payload" in e]
+    if not entries:
+        print(f"Aucun log dans {logs_dir}")
+        raise typer.Exit(1)
+    stats = compute_metrics(entries, promoted)
+
+    # Compteurs des appels API (absents d'un jeu purement mock : zéros)
+    stats["json_invalide_api"] = 0
+    stats["fences_retirees"] = 0
+    live_raw = logs_dir / "live_raw.jsonl"
+    if live_raw.exists():
+        with open(live_raw, encoding="utf-8") as f:
+            for line in f:
+                call = json.loads(line)
+                stats["json_invalide_api"] += 0 if call.get("json_valide") else 1
+                stats["fences_retirees"] += call.get("fences_retirees", 0)
+    return stats
+
+
+@app.command()
+def report(logs_mock: Path = typer.Argument(help="Répertoire des logs mock"),
+           logs_live: Path = typer.Argument(help="Répertoire des logs live")) -> None:
+    """Tableau comparatif mock vs live : compilation, échecs par cause,
+    champs en trop, appels json_invalide."""
+    from runtime.validator import index_promoted
+
+    promoted = index_promoted(_load_schemas().get("schemas", {}))
+    cols = [("mock", _report_stats(logs_mock, promoted)),
+            ("live", _report_stats(logs_live, promoted))]
+
+    def row(label: str, values: list[str]) -> None:
+        print(f"{label:<38} " + " ".join(f"{v:>16}" for v in values))
+
+    def taux(n: int, total: int) -> str:
+        return f"{n}/{total} ({n / total:.1%})" if total else "0/0"
+
+    print("Rapport comparatif distilld (mode shadow)\n")
+    row("", [nom for nom, _ in cols])
+    row("Messages analysés", [str(s["messages_total"]) for _, s in cols])
+    row("Échanges (requête + réponse)", [str(s["echanges_total"]) for _, s in cols])
+    print("\nTaux de compilation :")
+    row("  par message",
+        [taux(s["messages_matches"], s["messages_total"]) for _, s in cols])
+    row("  par échange complet",
+        [taux(s["echanges_complets"], s["echanges_total"]) for _, s in cols])
+    print("\nÉchecs de validation par cause :")
+    row("  total", [str(sum(s["echecs_par_schema"].values())) for _, s in cols])
+    for cause in CAUSES:
+        row(f"  {cause}", [str(s["echecs_par_cause"].get(cause, 0)) for _, s in cols])
+    print("\nChamps en trop (informatif, hors échec) :")
+    row("  occurrences",
+        [str(sum(s["champs_en_trop"].values())) for _, s in cols])
+    for champ in sorted(set().union(*(s["champs_en_trop"] for _, s in cols))):
+        row(f"  {champ}", [str(s["champs_en_trop"].get(champ, 0)) for _, s in cols])
+    print("\nAppels API live :")
+    row("  json_invalide", [str(s["json_invalide_api"]) for _, s in cols])
+    row("  fences retirées", [str(s["fences_retirees"]) for _, s in cols])
 
 
 @app.command()

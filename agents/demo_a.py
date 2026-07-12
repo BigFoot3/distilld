@@ -4,20 +4,62 @@ Mode mock par défaut : génère des requêtes JSON-RPC 2.0 valides
 ("method" string + "params" objet) à partir de templates déterministes
 avec variables aléatoires. Aucune clé API requise.
 
-Mode live optionnel : reformule les descriptions de tâche via l'API
-Anthropic (claude-haiku). Exige ANTHROPIC_API_KEY et le paquet
+Mode live optionnel : les params des 3 motifs sont rédigés par
+claude-haiku via l'API Anthropic (l'enveloppe JSON-RPC reste construite
+par le code, le bruit reste mock). Exige ANTHROPIC_API_KEY et le paquet
 anthropic (extra [live]) ; sinon erreur claire et arrêt propre.
+Aucune réparation des sorties LLM : JSON non parsable = params
+{"_raw": sortie} relayé tel quel, les échecs SONT la mesure.
 """
 
+import json
 import os
 import random
+import re
 import sys
+import time
+import tomllib
+from pathlib import Path
+
+# Racine du projet (parent de agents/)
+ROOT = Path(__file__).resolve().parent.parent
 
 # Graine fixe : le scénario mock est reproductible d'une exécution à l'autre
 SEED = 42
 
 # Modèle utilisé uniquement en mode live
 LIVE_MODEL = "claude-haiku-4-5"
+
+# Seule normalisation de transport autorisée : retrait déterministe des fences
+# markdown (``` ou ```json) en tête/fin de sortie, une seule regex. Dans un
+# système d'agents réel la validité syntaxique est garantie par le framework ;
+# les fences sont un artefact du harnais de démo. Valeurs et structure ne sont
+# jamais touchées.
+FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL)
+
+# Prompts live de l'agent A : scénario métier en français, champs attendus
+# nommés UNE fois, aucun exemple de valeur (Haiku choisit librement)
+PROMPTS_A = {
+    "file.convert": (
+        "Tu es un agent planificateur. Formule une demande de conversion de "
+        "fichier : un document source, un format cible, une priorité. Réponds "
+        "uniquement avec l'objet JSON des paramètres, contenant les champs "
+        "source, format_cible et priorite. Aucun texte autour, pas de backticks."
+    ),
+    "task.status": (
+        "Tu es un agent planificateur. Demande le statut d'une tâche en cours "
+        "en fournissant son identifiant. Réponds uniquement avec l'objet JSON "
+        "des paramètres, contenant le champ task_id. Aucun texte autour, pas "
+        "de backticks."
+    ),
+    "task.delegate": (
+        "Tu es un agent planificateur. Délègue une tâche bureautique à un "
+        "collaborateur : la description de la tâche, la personne assignée, une "
+        "échéance. Réponds uniquement avec l'objet JSON des paramètres, "
+        "contenant les champs task, assignee et deadline. Aucun texte autour, "
+        "pas de backticks."
+    ),
+}
 
 # Valeurs variables injectées dans les templates des 3 motifs récurrents
 FICHIERS = ["rapport.docx", "photo.png", "budget.xlsx", "notes.md", "slides.pptx", "logo.svg"]
@@ -95,15 +137,66 @@ def _live_client():
     return anthropic.Anthropic()
 
 
-def _live_rephrase(client, task: str) -> str:
-    """Reformule une description de tâche via claude-haiku (mode live uniquement)."""
+def _live_raw_path() -> Path:
+    """Chemin du log brut des appels live (sert aussi de compteur budget)."""
+    with open(ROOT / "config.toml", "rb") as f:
+        config = tomllib.load(f)
+    return ROOT / config["store"]["logs_dir"] / "live_raw.jsonl"
+
+
+def _max_live_calls() -> int:
+    with open(ROOT / "config.toml", "rb") as f:
+        return tomllib.load(f)["live"]["max_live_calls"]
+
+
+def _budget_used() -> int:
+    """Appels live déjà consommés = lignes de live_raw.jsonl (partagé A/B)."""
+    path = _live_raw_path()
+    if not path.exists():
+        return 0
+    with open(path, encoding="utf-8") as f:
+        return sum(1 for _ in f)
+
+
+def live_params(client, agent: str, motif: str, prompt: str) -> tuple[object, bool]:
+    """Appelle claude-haiku pour rédiger un objet params/result, logge l'appel brut.
+
+    Retourne (params, json_valide). Sortie non parsable = ({"_raw": sortie},
+    False), sans retry ni correction : ces échecs font partie de la mesure.
+    """
     response = client.messages.create(
         model=LIVE_MODEL,
-        max_tokens=100,
-        messages=[{"role": "user",
-                   "content": f"Reformule cette consigne de tâche en une phrase courte : {task}"}],
+        max_tokens=300,
+        messages=[{"role": "user", "content": prompt}],
     )
-    return response.content[0].text.strip()
+    sortie = response.content[0].text
+    # Normalisation de transport (fences markdown) : voir FENCE_RE. La sortie
+    # loggée reste brute ; ce qui ne parse pas après retrait = json_invalide.
+    fence = FENCE_RE.match(sortie)
+    texte = fence.group(1) if fence else sortie
+    try:
+        params = json.loads(texte)
+        json_valide = True
+    except json.JSONDecodeError:
+        params = {"_raw": sortie}
+        json_valide = False
+
+    line = {
+        "ts": time.time(),
+        "agent": agent,
+        "motif": motif,
+        "prompt": prompt,
+        "sortie": sortie,
+        "tokens_in": getattr(response.usage, "input_tokens", None),
+        "tokens_out": getattr(response.usage, "output_tokens", None),
+        "json_valide": json_valide,
+        "fences_retirees": 1 if fence else 0,
+    }
+    path = _live_raw_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    return params, json_valide
 
 
 def generate_messages(total: int = 50, noise_ratio: float = 0.10, live: bool = False,
@@ -130,12 +223,30 @@ def generate_messages(total: int = 50, noise_ratio: float = 0.10, live: bool = F
         msg["jsonrpc"] = "2.0"
         msg["id"] = i
 
-    # Mode live : seules les descriptions en langage naturel passent par le LLM,
-    # la structure des messages reste identique au mode mock
+    # Mode live : les params des 3 motifs sont rédigés par Haiku (le bruit
+    # reste mock, l'enveloppe JSON-RPC reste construite par le code)
     if live:
         client = _live_client()
+        max_calls = _max_live_calls()
+        n_live = sum(1 for msg in messages if msg["method"] in PROMPTS_A)
+        # Chaque échange motif coûte 2 appels (requête A + réponse B)
+        if _budget_used() + 2 * n_live > max_calls:
+            print(f"Erreur : budget live insuffisant ({_budget_used()} appels déjà "
+                  f"consommés + {2 * n_live} nécessaires > max_live_calls="
+                  f"{max_calls}). Arrêt.", file=sys.stderr)
+            raise SystemExit(1)
+        n_invalide = 0
         for msg in messages:
-            if msg["method"] == "task.delegate":
-                msg["params"]["task"] = _live_rephrase(client, msg["params"]["task"])
+            if msg["method"] not in PROMPTS_A:
+                continue
+            if _budget_used() >= max_calls:
+                print(f"Erreur : max_live_calls={max_calls} atteint. Arrêt.",
+                      file=sys.stderr)
+                raise SystemExit(1)
+            msg["params"], json_valide = live_params(
+                client, "agent_a", msg["method"], PROMPTS_A[msg["method"]])
+            if not json_valide:
+                n_invalide += 1
+        print(f"Agent A live : {n_live} appels Haiku, json_invalide : {n_invalide}")
 
     return messages

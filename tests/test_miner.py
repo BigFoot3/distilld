@@ -12,9 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from jsonschema import ValidationError
+
 from agents.demo_a import MOTIFS, generate_messages
 from miner.schema_gen import mine_schemas
-from runtime.validator import compute_metrics, index_promoted, shadow_match
+from runtime.validator import (classify_error, compute_metrics, index_promoted,
+                               shadow_match, shadow_match_detail)
 from traffic.generate import MOTIF_METHODS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,3 +150,47 @@ def test_garde_fou_enum_echec_compte_sans_blocage(store_nominal):
     assert m["echecs_par_schema"]["file.convert.requete"] == 1
     assert m["messages_matches"] == 90
     assert m["messages_total"] == 101
+
+
+def test_classification_causes_echec(store_nominal):
+    """Taxonomie des échecs : chaque cause est classée depuis la ValidationError,
+    sans appel API. Le marqueur _raw (sortie LLM non parsable) est compté à part."""
+    # Unitaire : mapping mot-clé de validation -> cause
+    assert classify_error(ValidationError("x", validator="enum")) == "hors_enum"
+    assert classify_error(ValidationError("x", validator="required")) == "champ_manquant"
+    assert classify_error(ValidationError("x", validator="type")) == "mauvais_type"
+    assert classify_error(ValidationError("x", validator="minimum")) == "autre"
+
+    promoted = index_promoted(store_nominal["schemas"])
+
+    def detail(payload, method_correle=None):
+        return shadow_match_detail(payload, promoted, method_correle)
+
+    # hors_enum : valeur hors de l'enum priorite
+    d = detail({"jsonrpc": "2.0", "id": 1, "method": "file.convert",
+                "params": {"source": "notes.md", "format_cible": "pdf",
+                           "priorite": "urgente"}})
+    assert (d["echec_validation"], d["cause_echec"]) == ("file.convert.requete", "hors_enum")
+
+    # champ_manquant : params sans le champ requis source
+    d = detail({"jsonrpc": "2.0", "id": 2, "method": "file.convert",
+                "params": {"format_cible": "pdf", "priorite": "basse"}})
+    assert (d["echec_validation"], d["cause_echec"]) == ("file.convert.requete", "champ_manquant")
+
+    # mauvais_type : task_id entier au lieu de string
+    d = detail({"jsonrpc": "2.0", "id": 3, "method": "task.status",
+                "params": {"task_id": 123}})
+    assert (d["echec_validation"], d["cause_echec"]) == ("task.status.requete", "mauvais_type")
+
+    # json_invalide : marqueur _raw d'une sortie LLM non parsable, compté à part
+    d = detail({"jsonrpc": "2.0", "id": 4, "method": "file.convert",
+                "params": {"_raw": "```json pas fini"}})
+    assert (d["echec_validation"], d["cause_echec"]) == ("file.convert.requete", "json_invalide")
+
+    # champs_en_trop : clé hors properties, informatif, ne fait pas échouer
+    d = detail({"jsonrpc": "2.0", "id": 5, "method": "file.convert",
+                "params": {"source": "notes.md", "format_cible": "pdf",
+                           "priorite": "basse", "urgence": "haute"}})
+    assert d["schema_match"] == "file.convert.requete"
+    assert d["echec_validation"] is None
+    assert d["champs_en_trop"] == ["params.urgence"]
