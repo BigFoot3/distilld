@@ -1,0 +1,22 @@
+# Configuration distilld — proxy shadow de distillation de protocole
+
+[proxy]
+host = "127.0.0.1"
+port = 8900
+# URLs des agents cibles : le proxy relaie sans jamais modifier les messages
+agent_a_url = "http://127.0.0.1:8001/rpc"
+agent_b_url = "http://127.0.0.1:8002/rpc"
+
+[store]
+schemas_path = "store/schemas.json"
+logs_dir = "store/logs"
+
+[miner]
+# Nombre minimal de messages dans un cluster pour générer un schéma candidat
+min_occurrences = 5
+
+[promotion]
+# Nombre minimal d'échanges historiques validés pour promouvoir un schéma
+min_validations = 10
+# Taux de succès minimal de validation pour la promotion automatique
+seuil_confiance = 0.95
