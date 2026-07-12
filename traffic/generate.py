@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from agents.demo_a import generate_messages
+from agents.demo_a import SEED, generate_messages
 
 # Racine du projet (parent de traffic/)
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,14 +19,14 @@ ROOT = Path(__file__).resolve().parent.parent
 MOTIF_METHODS = {"file.convert", "task.status", "task.delegate"}
 
 
-def run_scenario(total: int = 50, noise_ratio: float = 0.10,
-                 live: bool = False) -> collections.Counter:
+def run_scenario(total: int = 50, noise_ratio: float = 0.10, live: bool = False,
+                 seed: int = SEED) -> collections.Counter:
     """Joue le scénario à travers le proxy et retourne la répartition par méthode."""
     with open(ROOT / "config.toml", "rb") as f:
         config = tomllib.load(f)
     proxy_url = f"http://{config['proxy']['host']}:{config['proxy']['port']}/a2b"
 
-    messages = generate_messages(total, noise_ratio, live)
+    messages = generate_messages(total, noise_ratio, live, seed)
     with httpx.Client(timeout=30.0) as client:
         for msg in messages:
             client.post(proxy_url, json=msg)

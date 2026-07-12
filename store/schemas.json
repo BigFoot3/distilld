@@ -1,3 +1,366 @@
 {
-  "schemas": {}
+  "schemas": {
+    "file.convert.requete": {
+      "motif": "file.convert",
+      "role": "requete",
+      "direction": "agent_a->agent_b",
+      "statut": "promu",
+      "manuel": false,
+      "confiance": 1.0,
+      "compteurs": {
+        "occurrences": 15,
+        "validations": 15,
+        "echecs": 0
+      },
+      "genere_ts": 1783879026.8469763,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "file.convert"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "format_cible": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "pdf",
+                  "png",
+                  "txt"
+                ]
+              },
+              "priorite": {
+                "type": "string",
+                "enum": [
+                  "basse",
+                  "haute",
+                  "normale"
+                ]
+              }
+            },
+            "required": [
+              "format_cible",
+              "priorite",
+              "source"
+            ]
+          },
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "method",
+          "params"
+        ]
+      }
+    },
+    "file.convert.reponse": {
+      "motif": "file.convert",
+      "role": "reponse",
+      "direction": "agent_b->agent_a",
+      "statut": "promu",
+      "manuel": false,
+      "confiance": 1.0,
+      "compteurs": {
+        "occurrences": 15,
+        "validations": 15,
+        "echecs": 0
+      },
+      "genere_ts": 1783879026.8822021,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "done"
+                ]
+              },
+              "sortie": {
+                "type": "string"
+              },
+              "duree_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "duree_ms",
+              "sortie",
+              "status"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "result"
+        ]
+      }
+    },
+    "task.delegate.requete": {
+      "motif": "task.delegate",
+      "role": "requete",
+      "direction": "agent_a->agent_b",
+      "statut": "promu",
+      "manuel": false,
+      "confiance": 1.0,
+      "compteurs": {
+        "occurrences": 15,
+        "validations": 15,
+        "echecs": 0
+      },
+      "genere_ts": 1783879026.93043,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "task.delegate"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string"
+              },
+              "assignee": {
+                "type": "string",
+                "enum": [
+                  "worker-1",
+                  "worker-2",
+                  "worker-3"
+                ]
+              },
+              "deadline": {
+                "type": "string",
+                "enum": [
+                  "2026-07-15",
+                  "2026-07-20",
+                  "2026-08-01",
+                  "2026-08-15"
+                ]
+              }
+            },
+            "required": [
+              "assignee",
+              "deadline",
+              "task"
+            ]
+          },
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "method",
+          "params"
+        ]
+      }
+    },
+    "task.delegate.reponse": {
+      "motif": "task.delegate",
+      "role": "reponse",
+      "direction": "agent_b->agent_a",
+      "statut": "promu",
+      "manuel": false,
+      "confiance": 1.0,
+      "compteurs": {
+        "occurrences": 15,
+        "validations": 15,
+        "echecs": 0
+      },
+      "genere_ts": 1783879026.9775693,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "accepted"
+                ]
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "assignee": {
+                "type": "string",
+                "enum": [
+                  "worker-1",
+                  "worker-2",
+                  "worker-3"
+                ]
+              }
+            },
+            "required": [
+              "assignee",
+              "status",
+              "task_id"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "result"
+        ]
+      }
+    },
+    "task.status.requete": {
+      "motif": "task.status",
+      "role": "requete",
+      "direction": "agent_a->agent_b",
+      "statut": "promu",
+      "manuel": false,
+      "confiance": 1.0,
+      "compteurs": {
+        "occurrences": 15,
+        "validations": 15,
+        "echecs": 0
+      },
+      "genere_ts": 1783879027.017953,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "task.status"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "task_id"
+            ]
+          },
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "method",
+          "params"
+        ]
+      }
+    },
+    "task.status.reponse": {
+      "motif": "task.status",
+      "role": "reponse",
+      "direction": "agent_b->agent_a",
+      "statut": "promu",
+      "manuel": false,
+      "confiance": 1.0,
+      "compteurs": {
+        "occurrences": 15,
+        "validations": 15,
+        "echecs": 0
+      },
+      "genere_ts": 1783879027.060108,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "etat": {
+                "type": "string",
+                "enum": [
+                  "en_cours",
+                  "termine"
+                ]
+              },
+              "progression": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "etat",
+              "progression",
+              "task_id"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "jsonrpc",
+          "result"
+        ]
+      }
+    }
+  }
 }

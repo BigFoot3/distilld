@@ -14,6 +14,10 @@ logs_dir = "store/logs"
 [miner]
 # Nombre minimal de messages dans un cluster pour générer un schéma candidat
 min_occurrences = 5
+# Raffinement enum (anti-sur-généralisation) : un champ string devient un enum
+# si valeurs distinctes <= enum_max_values ET distinctes/occurrences <= enum_ratio_max
+enum_max_values = 4
+enum_ratio_max = 0.3
 
 [promotion]
 # Nombre minimal d'échanges historiques validés pour promouvoir un schéma

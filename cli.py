@@ -1,5 +1,7 @@
 """Point d'entrée CLI unique de distilld."""
 
+import json
+import os
 import subprocess
 import sys
 import time
@@ -11,6 +13,38 @@ import typer
 import uvicorn
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _schemas_path() -> Path:
+    return ROOT / _load_config()["store"]["schemas_path"]
+
+
+def _load_schemas() -> dict:
+    """Charge store/schemas.json (candidats et promus)."""
+    with open(_schemas_path(), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _write_schemas(store: dict) -> None:
+    """Écriture atomique de schemas.json (.tmp + os.replace)."""
+    path = _schemas_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(store, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _print_schema_table(schemas: dict) -> None:
+    """Affiche le tableau nom / statut / confiance / compteurs."""
+    if not schemas:
+        print("Aucun schéma. Lancer : python cli.py mine")
+        return
+    print(f"{'nom':<28} {'statut':<10} {'confiance':<10} {'occ.':<6} {'valid.':<7} {'échecs':<7} manuel")
+    for nom in sorted(schemas):
+        entry = schemas[nom]
+        compteurs = entry["compteurs"]
+        print(f"{nom:<28} {entry['statut']:<10} {entry['confiance']:<10} "
+              f"{compteurs['occurrences']:<6} {compteurs['validations']:<7} "
+              f"{compteurs['echecs']:<7} {'oui' if entry.get('manuel') else 'non'}")
 
 
 def _load_config() -> dict:
@@ -50,11 +84,18 @@ def run() -> None:
 @app.command()
 def demo(live: bool = typer.Option(False, "--live",
                                    help="Reformule les tâches via l'API Anthropic "
-                                        "(exige ANTHROPIC_API_KEY)")) -> None:
+                                        "(exige ANTHROPIC_API_KEY)"),
+         seed: int = typer.Option(None, "--seed",
+                                  help="Graine du générateur (défaut : graine "
+                                       "standard du scénario)")) -> None:
     """Génère le trafic synthétique à travers le proxy (agents mock par défaut)."""
     from urllib.parse import urlparse
 
+    from agents.demo_a import SEED
     from traffic.generate import print_distribution, run_scenario
+
+    if seed is None:
+        seed = SEED
 
     config = _load_config()
     proxy = config["proxy"]
@@ -70,12 +111,112 @@ def demo(live: bool = typer.Option(False, "--live",
                  "--host", host, "--port", str(port), "--log-level", "warning"],
                 cwd=ROOT))
             _wait_ready(f"http://{host}:{port}/")
-        compteur = run_scenario(live=live)
+        compteur = run_scenario(live=live, seed=seed)
         print_distribution(compteur)
     finally:
         for proc in procs:
             proc.terminate()
             proc.wait()
+
+
+@app.command()
+def mine() -> None:
+    """Analyse les logs, génère les schémas candidats et applique la promotion."""
+    from miner.cluster import load_entries
+    from miner.schema_gen import mine_schemas
+
+    config = _load_config()
+    entries = load_entries(ROOT / config["store"]["logs_dir"])
+    if not entries:
+        print("Aucun log à analyser. Lancer d'abord : python cli.py demo")
+        raise typer.Exit(1)
+
+    store = mine_schemas(entries, config, _load_schemas().get("schemas", {}))
+    _write_schemas(store)
+    print(f"{len(entries)} messages analysés.\n")
+    _print_schema_table(store["schemas"])
+
+
+schemas_app = typer.Typer(help="Inspection des schémas candidats et promus")
+app.add_typer(schemas_app, name="schemas")
+
+
+@schemas_app.command("list")
+def schemas_list() -> None:
+    """Liste les schémas avec statut, confiance et compteurs."""
+    _print_schema_table(_load_schemas().get("schemas", {}))
+
+
+@schemas_app.command("show")
+def schemas_show(nom: str) -> None:
+    """Affiche le contenu complet d'un schéma."""
+    schemas = _load_schemas().get("schemas", {})
+    if nom not in schemas:
+        print(f"Schéma inconnu : {nom}")
+        raise typer.Exit(1)
+    print(json.dumps(schemas[nom], indent=2, ensure_ascii=False))
+
+
+def _set_statut(nom: str, statut: str) -> None:
+    """Surcharge manuelle du statut d'un schéma (figé pour les mine suivants)."""
+    store = _load_schemas()
+    if nom not in store.get("schemas", {}):
+        print(f"Schéma inconnu : {nom}")
+        raise typer.Exit(1)
+    store["schemas"][nom]["statut"] = statut
+    store["schemas"][nom]["manuel"] = True
+    _write_schemas(store)
+    print(f"{nom} -> {statut} (surcharge manuelle)")
+
+
+@app.command()
+def metrics() -> None:
+    """Affiche les métriques de distillation (mode shadow, schémas promus)."""
+    from collections import Counter
+
+    from miner.cluster import load_entries
+    from runtime.validator import compute_metrics, index_promoted
+
+    config = _load_config()
+    entries = load_entries(ROOT / config["store"]["logs_dir"])
+    if not entries:
+        print("Aucun log à analyser. Lancer d'abord : python cli.py demo")
+        raise typer.Exit(1)
+    schemas = _load_schemas().get("schemas", {})
+
+    m = compute_metrics(entries, index_promoted(schemas))
+    statuts = Counter(entry["statut"] for entry in schemas.values())
+    total, matches = m["messages_total"], m["messages_matches"]
+    ech_total, ech_complets = m["echanges_total"], m["echanges_complets"]
+    echecs = sum(m["echecs_par_schema"].values())
+
+    print("Métriques distilld (mode shadow)\n")
+    print(f"Messages analysés : {total} | Échanges (requête + réponse) : {ech_total}")
+    print(f"Schémas : {statuts.get('promu', 0)} promus, {statuts.get('candidat', 0)} candidats\n")
+    print("Taux de compilation :")
+    print(f"  par message                          : {matches}/{total} ({matches / total:.1%})")
+    if ech_total:
+        print(f"  par échange complet (2 côtés matchés): {ech_complets}/{ech_total} "
+              f"({ech_complets / ech_total:.1%})")
+    print(f"\nTokens économisés (estimation longueur/4) : ~{round(m['tokens_economises'])}")
+    print(f"Échecs de validation : {echecs} ({echecs / total:.1%})")
+    for nom, n in sorted(m["echecs_par_schema"].items()):
+        print(f"  {nom:<28} {n}")
+    print("\nRépartition des matches par schéma :")
+    for nom, n in sorted(m["matches_par_schema"].items()):
+        print(f"  {nom:<28} {n}")
+
+
+@app.command()
+def promote(nom: str) -> None:
+    """Promeut manuellement un schéma."""
+    _set_statut(nom, "promu")
+
+
+@app.command()
+def demote(nom: str) -> None:
+    """Rétrograde manuellement un schéma au statut candidat."""
+    _set_statut(nom, "candidat")
 
 
 if __name__ == "__main__":

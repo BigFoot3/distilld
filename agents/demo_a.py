@@ -106,13 +106,15 @@ def _live_rephrase(client, task: str) -> str:
     return response.content[0].text.strip()
 
 
-def generate_messages(total: int = 50, noise_ratio: float = 0.10, live: bool = False) -> list[dict]:
+def generate_messages(total: int = 50, noise_ratio: float = 0.10, live: bool = False,
+                      seed: int = SEED) -> list[dict]:
     """Génère le scénario : `total` requêtes JSON-RPC, 3 motifs récurrents + bruit.
 
     Le bruit (~noise_ratio) utilise des méthodes rares, chacune au plus une fois.
-    Les ids sont attribués séquentiellement après mélange.
+    Les ids sont attribués séquentiellement après mélange. Changer la graine
+    produit un trafic aux valeurs inédites, à structure identique.
     """
-    rng = random.Random(SEED)
+    rng = random.Random(seed)
     n_bruit = round(total * noise_ratio)
     n_motifs = total - n_bruit
 
