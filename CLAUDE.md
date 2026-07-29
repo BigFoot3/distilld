@@ -5,38 +5,17 @@ Invariant central : **mode shadow strict**. Le proxy relaie sans jamais
 bloquer, modifier ni réécrire un message. La promotion d'un schéma ne
 change que le reporting, pas le routage.
 
-## Arborescence
-
-```
-distilld/
-├── config.toml          # seuils miner/promotion, ports, chemins
-├── cli.py               # point d'entrée unique (typer) : run, demo, mine,
-│                        # schemas list/show, promote, demote, metrics
-├── proxy/server.py      # FastAPI passthrough /a2b /b2a, log JSONL,
-│                        # method_correle + validation shadow au relais
-├── agents/demo_a.py     # planificateur mock (templates + graine), mode --live
-├── agents/demo_b.py     # exécutant mock (serveur /rpc, réponses stables)
-├── traffic/generate.py  # scénario 50 échanges : 3 motifs + ~10 % bruit
-├── miner/cluster.py     # squelette structurel, clé (direction, method, squelette)
-├── miner/schema_gen.py  # GenSON + raffinement enum + confiance + promotion
-├── runtime/validator.py # shadow_match (jamais bloquant) + compute_metrics
-├── store/schemas.json   # schémas candidats/promus (écriture atomique)
-├── store/logs/          # échanges JSONL (gitignore)
-├── experiment/          # expérience mock vs live : run_live.sh, mine_and_diff.py,
-│                        # logs de référence et schemas_live.json (versionnés)
-└── tests/               # 5 cas : nominal, sous le seuil, bruit, garde-fou enum,
-                         # classification des causes d'échec
-```
-
-## Workflow
+## Tests
 
 ```bash
-cd /root/distilld
-venv/bin/python cli.py demo      # orchestre agent B + proxy en sous-processus
-venv/bin/python cli.py mine
-venv/bin/python cli.py metrics
-venv/bin/python -m pytest tests/ -v
+cd /root/distilld && venv/bin/python -m pytest tests/ -v
 ```
+
+Ni `pyproject.toml` ni `pytest.ini` dans le dépôt : cette commande n'est déductible d'aucun
+artefact, la fiche est son seul domicile.
+
+Commandes `cli.py` (run, demo, mine, schemas, promote/demote, metrics, report) : README,
+§ Commandes.
 
 - Ports : proxy 8900, agent B 8002. **8080 est pris par un service prod du VPS.**
 - Les logs JSONL s'accumulent dans store/logs/ : purger avant une mesure propre.
@@ -82,4 +61,3 @@ venv/bin/python -m pytest tests/ -v
   anthropic optionnel (mode --live uniquement, jamais appelé sans ANTHROPIC_API_KEY).
 - Persistance JSON/JSONL uniquement. Pas de base de données, pas de dashboard.
 - Commentaires en français, noms de fonctions en anglais.
-- `git push` manuel (Bastien).
