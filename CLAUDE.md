@@ -8,7 +8,7 @@ change que le reporting, pas le routage.
 ## Tests
 
 ```bash
-cd /root/distilld && venv/bin/python -m pytest tests/ -v
+cd ~/code/distilld && ~/.cache/phase7-venvs/distilld/bin/python -m pytest tests/ -v
 ```
 
 Ni `pyproject.toml` ni `pytest.ini` dans le dépôt : cette commande n'est déductible d'aucun
@@ -17,7 +17,7 @@ artefact, la fiche est son seul domicile.
 Commandes `cli.py` (run, demo, mine, schemas, promote/demote, metrics, report) : README,
 § Commandes.
 
-- Ports : proxy 8900, agent B 8002. **8080 est pris par un service prod du VPS.**
+- Ports : proxy 8900, agent B 8002.
 - Les logs JSONL s'accumulent dans store/logs/ : purger avant une mesure propre.
 - `demo --seed N` génère un trafic aux valeurs inédites, structure identique
   (expérience de généralisation : miner sur la graine par défaut, mesurer sur une autre).
